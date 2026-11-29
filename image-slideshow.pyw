@@ -45,6 +45,34 @@ def load_settings():
         return {}
 
 
+def monitor_rect(widget):
+    """ウィンドウがあるモニターの範囲(x, y, 幅, 高さ)を返す。Windows以外・失敗時はNone"""
+    if not sys.platform.startswith("win"):
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class MONITORINFO(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
+                        ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
+
+        user32 = ctypes.windll.user32
+        user32.MonitorFromWindow.restype = wintypes.HANDLE
+        user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+        user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(MONITORINFO)]
+        hwnd = wintypes.HWND(widget.winfo_id())
+        hmon = user32.MonitorFromWindow(hwnd, 2)   # MONITOR_DEFAULTTONEAREST
+        info = MONITORINFO()
+        info.cbSize = ctypes.sizeof(MONITORINFO)
+        if not user32.GetMonitorInfoW(hmon, ctypes.byref(info)):
+            return None
+        r = info.rcMonitor
+        return r.left, r.top, r.right - r.left, r.bottom - r.top
+    except Exception:
+        return None
+
+
 def resource_path(name):
     """通常実行・PyInstaller実行のどちらでも同梱ファイルを探す"""
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
@@ -350,24 +378,48 @@ class App:
             return
         self._prev_geom = self.root.geometry()
         self._prev_state = self.root.state()
+        rect = monitor_rect(self.root)          # いまウィンドウがあるモニターの範囲
         self.fullscreen = True
         self._fs_at = time.time()
         self.bar.pack_forget()
-        self.root.attributes("-fullscreen", True)
+        self._fs_manual = rect is not None
+        if rect:
+            x, y, w, h = rect
+            if self._prev_state == "zoomed":
+                self.root.state("normal")
+            self.root.withdraw()
+            self.root.overrideredirect(True)    # 枠なしにして、モニター全体に広げる
+            self.root.geometry(f"{w}x{h}+{x}+{y}")
+            self.root.attributes("-topmost", True)   # タスクバーより手前にする
+            self.root.deiconify()
+            self.root.update_idletasks()
+            self.root.focus_force()
+        else:
+            self.root.attributes("-fullscreen", True)
         self._arm_cursor_hide()
 
     def exit_fullscreen(self):
         if not self.fullscreen:
             return
         self.fullscreen = False
-        self.root.attributes("-fullscreen", False)
         self.bar.pack(side="top", fill="x", before=self.canvas)
         try:
-            if self._prev_state == "zoomed":
-                self.root.state("zoomed")
-            else:
-                self.root.state("normal")
+            if getattr(self, "_fs_manual", False):
+                self.root.withdraw()
+                self.root.overrideredirect(False)
                 self.root.geometry(self._prev_geom)
+                self.root.deiconify()
+                self.apply_topmost(save=False)   # 「ウィンドウ手前表示」の設定に戻す
+                if self._prev_state == "zoomed":
+                    self.root.state("zoomed")
+                self.root.focus_force()
+            else:
+                self.root.attributes("-fullscreen", False)
+                if self._prev_state == "zoomed":
+                    self.root.state("zoomed")
+                else:
+                    self.root.state("normal")
+                    self.root.geometry(self._prev_geom)
         except Exception:
             pass
         if self._cursor_job is not None:
