@@ -5,3 +5,25 @@ dist/
 *.spec
 .venv/
 venv/
+
+# ===== 動作確認に使った実画像(個人の写真など)は絶対にコミットしない =====
+*.jpg
+*.jpeg
+*.gif
+*.webp
+*.bmp
+*.heic
+*.tif
+*.tiff
+# PNGもテスト画像になりやすいので除外。アプリのアイコンなど公開する画像は assets/ に置く
+*.png
+!assets/*.png
+# テスト用に画像を置くフォルダ名の例
+test-images/
+sample-images/
+
+# ログ・秘密情報・OSの一時ファイル
+*.log
+.env
+.DS_Store
+Thumbs.db
