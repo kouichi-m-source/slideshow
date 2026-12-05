@@ -518,6 +518,7 @@ class App:
 
     def show(self):
         self._stop_anim()
+        self._restart_auto()   # どの切り替え方でも、表示してから設定時間を数え直す
         self.frames, self.durations, self.frame_cache = [], [], {}
         self.frame_i = 0
         self.canvas.delete("all")
