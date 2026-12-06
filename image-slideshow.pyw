@@ -18,7 +18,7 @@ from PIL import Image, ImageTk, ImageSequence, ImageOps
 
 try:
     from send2trash import send2trash
-except ImportError:  # 未インストール時は削除ボタンで案内
+except ImportError:  # 未インストール時は削除操作時に案内
     send2trash = None
 
 EXTS = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp"}
@@ -171,7 +171,7 @@ class App:
         self.auto_btn = btn("▶ 自動送り", self.toggle_auto)
         btn("◀ 戻る", self.prev)
         btn("送る ▶", self.next)
-        btn("🗑 削除", self.delete_current)
+        btn("⛶ 全画面", self.enter_fullscreen)
         btn("📁 ファイル選択", self.reveal_in_explorer)
         btn("？ キー操作", self.show_help)
 
