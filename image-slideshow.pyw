@@ -327,8 +327,11 @@ class App:
         try:
             path = settings_path()
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, "w", encoding="utf-8") as f:
+            # 書き込みの途中で終了しても元の設定が壊れないよう、別ファイルに書いてから置き換える
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(d, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, path)
         except Exception:
             pass
 
@@ -524,7 +527,7 @@ class App:
         self.canvas.delete("all")
         path = self.current_path()
         if not path:
-            self.status.set("画像がありません。「＋フォルダ」で追加してください")
+            self.status.set("画像がありません。☰メニューからフォルダ/ファイルを追加してください")
             return
         self.root.title(f"image-slideshow - {os.path.basename(path)}")
         self.status.set(f"{self.idx + 1} / {len(self.files)}   {os.path.basename(path)}")
@@ -591,10 +594,15 @@ class App:
             messagebox.showerror("削除失敗", str(ex))
             self.show()
             return
-        self.files.pop(self.idx)
+        # 確認の間も自動送りは進むので、表示中の位置ではなく、確認したファイルを外す
+        cur = self.current_path()
+        i = self.files.index(path)
+        self.files.pop(i)
         self.fileset.discard(path)
-        if self.idx >= len(self.files):
-            self.idx = 0
+        if cur != path:
+            self.idx = self.files.index(cur)
+        else:
+            self.idx = i if i < len(self.files) else 0
         self.show()
 
     def rename_current(self):
@@ -612,7 +620,8 @@ class App:
             messagebox.showerror("名前変更", "使用できない文字が含まれているか、空です。")
             return
         new_path = os.path.join(folder, new + ext)
-        if new_path != path and os.path.exists(new_path):
+        # Windowsは大文字・小文字を区別しないため、自分自身は「同名あり」にしない
+        if os.path.normcase(new_path) != os.path.normcase(path) and os.path.exists(new_path):
             messagebox.showerror("名前変更", "同名のファイルが既にあります。")
             return
         self._release()
@@ -622,7 +631,7 @@ class App:
             messagebox.showerror("名前変更失敗", str(ex))
             self.show()
             return
-        self.files[self.idx] = new_path
+        self.files[self.files.index(path)] = new_path   # 入力中に自動送りが進んでも対象を替えない
         self.fileset.discard(path)
         self.fileset.add(new_path)
         self.show()
