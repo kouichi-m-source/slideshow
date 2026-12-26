@@ -53,6 +53,14 @@ PyInstallerで `image-slideshow.exe` をビルドし、そのタグのリリー�
 手動で試すときは、Actionsタブの「Build and release exe」から実行すると、
 ビルド結果をartifactとしてダウンロードできます。
 
+## テスト(開発者向け)
+
+```
+python -m unittest discover -s tests -v
+```
+
+プルリクエストとmainへのpushでは、GitHub ActionsがWindows上で同じテストを実行します。
+
 ## ライセンス
 
 MIT License
