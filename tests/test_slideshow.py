@@ -162,5 +162,74 @@ class ListTest(AppTestCase):
         self.assertEqual(self.app._add_paths(paths + ["memo.txt"]), 0)
 
 
+class AddTest(AppTestCase):
+    def add_folder(self, path):
+        self.patch(ss.filedialog, "askdirectory", lambda *x, **k: path)
+        self.app.add_folder()
+
+    def add_files(self, paths):
+        self.patch(ss.filedialog, "askopenfilenames", lambda *x, **k: paths)
+        self.app.add_files()
+
+    def test_first_folder_shows_first_and_starts_auto(self):
+        self.make("b.png", "a.png")
+        self.add_folder(self.dir)
+        self.assertEqual(self.current(), "a.png")
+        self.assertIsNotNone(self.app.auto_job)
+
+    def test_first_files_show_first_and_start_auto(self):
+        self.add_files(self.make("b.png", "a.png"))
+        self.assertEqual(self.current(), "a.png")
+        self.assertIsNotNone(self.app.auto_job)
+
+    def test_later_add_keeps_current_and_stays_stopped(self):
+        self.add_files(self.make("b.png", "c.png"))
+        self.app.toggle_auto()
+        self.app.next()
+        self.add_files(self.make("a.png"))
+        self.assertEqual(self.current(), "c.png")
+        self.assertIsNone(self.app.auto_job)
+
+    def test_cancelled_dialog_does_nothing(self):
+        self.add_folder("")
+        self.add_files("")
+        self.assertEqual(self.names(), [])
+        self.assertIsNone(self.app.auto_job)
+
+
+class AutoTest(AppTestCase):
+    def test_tick_advances_and_reschedules(self):
+        self.load("a.png", "b.png")
+        self.app.toggle_auto()
+        first = self.app.auto_job
+        self.root.after_cancel(first)
+        self.app._auto_tick()
+        self.assertEqual(self.current(), "b.png")
+        self.assertNotIn(self.app.auto_job, (None, first))
+        self.assertEqual(self.app.auto_btn.cget("text"), "■ 停止")
+
+    def test_stop_cancels_timer(self):
+        self.load("a.png")
+        self.app.toggle_auto()
+        job = self.app.auto_job
+        self.app.toggle_auto()
+        self.assertIsNone(self.app.auto_job)
+        self.assertNotIn(job, self.root.tk.call("after", "info"))
+        self.assertEqual(self.app.auto_btn.cget("text"), "▶ 自動送り")
+
+
+class FullscreenTest(AppTestCase):
+    def test_enter_and_exit(self):
+        self.load("a.png")
+        for rect in (None, (0, 0, 800, 600)):
+            with self.subTest(rect=rect), mock.patch.object(ss, "monitor_rect", lambda _w: rect):
+                self.app.enter_fullscreen()
+                self.assertTrue(self.app.fullscreen)
+                self.app.exit_fullscreen()
+                self.assertFalse(self.app.fullscreen)
+                self.assertIsNone(self.app._cursor_job)
+                self.assertTrue(self.app.bar.winfo_manager())
+
+
 if __name__ == "__main__":
     unittest.main()

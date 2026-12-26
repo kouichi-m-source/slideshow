@@ -26,6 +26,8 @@ SORTS = ["ファイル名順", "更新日順", "ランダム"]
 INTERVALS = [1, 2, 3, 5, 10, 30, 60]
 TOPS = ["アクティブ時手前表示", "常時手前表示"]   # 表示メニュー(既定は先頭)
 DEFAULT_SORT = "ランダム"          # 起動時の並び
+DEFAULT_INTERVAL = "3"             # 自動送りの間隔(秒)の初期値
+INTERVAL_MIN, INTERVAL_MAX = 0.2, 600
 MENU_FONT = ("Yu Gothic UI", 13)   # メニューの行の高さ(行間)はフォントサイズで決まる
 BG = "#202020"
 INVALID = re.compile(r'[\\/:*?"<>|]')
@@ -109,6 +111,10 @@ class App:
         self.fullscreen = False
         self._cursor_job = None
         self._last_xy = None
+        self._fs_at = 0.0        # 全画面にした時刻
+        self._fs_manual = False  # 枠なし方式で全画面にしたか
+        self._prev_geom = ""     # 全画面にする前の位置と大きさ
+        self._prev_state = "normal"
 
         self.settings = load_settings()
         self._build_ui()
@@ -127,11 +133,11 @@ class App:
             b.pack(side="left", padx=2)
             return b
 
-        iv = str(self.settings.get("interval", "3"))
+        iv = str(self.settings.get("interval", DEFAULT_INTERVAL))
         try:
-            iv = iv if 0.2 <= float(iv) <= 600 else "3"
+            iv = iv if INTERVAL_MIN <= float(iv) <= INTERVAL_MAX else DEFAULT_INTERVAL
         except ValueError:
-            iv = "3"
+            iv = DEFAULT_INTERVAL
         sv = self.settings.get("sort", DEFAULT_SORT)
         tv = self.settings.get("topmost", TOPS[0])
         self.interval = tk.StringVar(value=iv)
@@ -230,11 +236,7 @@ class App:
         n = self._add_paths(paths)
         self.status.set(f"{n} 件追加しました") if n else messagebox.showinfo(
             "追加なし", "追加できる画像がありませんでした(重複・非対応形式)")
-        if n and len(self.files) == n:
-            self.idx = 0
-            self.show()
-            if self.auto_job is None:
-                self._start_auto()
+        self._start_if_first(n)
 
     def add_files(self):
         fs = filedialog.askopenfilenames(
@@ -242,9 +244,11 @@ class App:
             filetypes=[("画像", "*.jpg *.jpeg *.png *.gif *.bmp *.webp"), ("すべて", "*.*")])
         if not fs:
             return
-        first = not self.files
-        n = self._add_paths(fs)
-        if n and first:
+        self._start_if_first(self._add_paths(fs))
+
+    def _start_if_first(self, added):
+        """空のリストに追加したときは、1枚目を表示して自動送りを始める"""
+        if added and len(self.files) == added:
             self.idx = 0
             self.show()
             if self.auto_job is None:
@@ -273,7 +277,7 @@ class App:
     def current_path(self):
         return self.files[self.idx] if 0 <= self.idx < len(self.files) else None
 
-    def next(self, from_auto=False):
+    def next(self):
         if self.files:
             self.idx = (self.idx + 1) % len(self.files)
             self.show()
@@ -283,10 +287,18 @@ class App:
             self.idx = (self.idx - 1) % len(self.files)
             self.show()
 
+    # ---------------- タイマー ----------------
+    def _cancel(self, name):
+        """予約中の after を取り消す。name はジョブIDを持つ属性名"""
+        job = getattr(self, name)
+        if job is not None:
+            self.root.after_cancel(job)
+            setattr(self, name, None)
+
     # ---------------- 自動送り ----------------
     def _interval_ms(self):
         try:
-            return max(200, int(float(self.interval.get()) * 1000))
+            return max(int(INTERVAL_MIN * 1000), int(float(self.interval.get()) * 1000))
         except ValueError:
             return 3000
 
@@ -301,9 +313,7 @@ class App:
         self._schedule_auto()
 
     def _stop_auto(self):
-        if self.auto_job is not None:
-            self.root.after_cancel(self.auto_job)
-            self.auto_job = None
+        self._cancel("auto_job")
         self.auto_btn.config(text="▶ 自動送り")
 
     def _schedule_auto(self):
@@ -312,12 +322,11 @@ class App:
     def _auto_tick(self):
         self.auto_job = None
         self.next()
-        self.auto_btn.config(text="■ 停止")
         self._schedule_auto()
 
     def _restart_auto(self):
         if self.auto_job is not None:
-            self.root.after_cancel(self.auto_job)
+            self._cancel("auto_job")
             self._schedule_auto()
 
     # ---------------- 設定の保存 ----------------
@@ -360,9 +369,7 @@ class App:
                 self.exit_fullscreen()
             return
         self._clicks += 1
-        if self._click_job is not None:
-            self.root.after_cancel(self._click_job)
-            self._click_job = None
+        self._cancel("_click_job")
         if self._clicks >= 3:
             self._clicks = 0
             self.reveal_in_explorer()
@@ -407,7 +414,7 @@ class App:
         self.fullscreen = False
         self.bar.pack(side="top", fill="x", before=self.canvas)
         try:
-            if getattr(self, "_fs_manual", False):
+            if self._fs_manual:
                 self.root.withdraw()
                 self.root.overrideredirect(False)
                 self.root.geometry(self._prev_geom)
@@ -425,15 +432,12 @@ class App:
                     self.root.geometry(self._prev_geom)
         except Exception:
             pass
-        if self._cursor_job is not None:
-            self.root.after_cancel(self._cursor_job)
-            self._cursor_job = None
+        self._cancel("_cursor_job")
         self.canvas.config(cursor="")
 
     def _arm_cursor_hide(self):
         """全画面中、マウスを約2.5秒動かさないとカーソルを消す"""
-        if self._cursor_job is not None:
-            self.root.after_cancel(self._cursor_job)
+        self._cancel("_cursor_job")
         self._cursor_job = self.root.after(2500, self._hide_cursor)
 
     def _hide_cursor(self):
@@ -460,8 +464,8 @@ class App:
             cur = float(self.interval.get())
         except ValueError:
             cur = 3.0
-        v = simpledialog.askfloat("自動送りの間隔", "秒数(0.2〜600):", initialvalue=cur,
-                                  minvalue=0.2, maxvalue=600, parent=self.root)
+        v = simpledialog.askfloat("自動送りの間隔", f"秒数({INTERVAL_MIN}〜{INTERVAL_MAX}):", initialvalue=cur,
+                                  minvalue=INTERVAL_MIN, maxvalue=INTERVAL_MAX, parent=self.root)
         if v is not None:
             self.interval.set(f"{v:g}")
             self._restart_auto()
@@ -504,8 +508,7 @@ class App:
 
     # ---------------- 表示 ----------------
     def _on_resize(self, e):
-        if self.resize_job:
-            self.root.after_cancel(self.resize_job)
+        self._cancel("resize_job")
         self.resize_job = self.root.after(80, self._redraw)
 
     def _redraw(self):
@@ -515,9 +518,7 @@ class App:
             self._draw_frame()
 
     def _stop_anim(self):
-        if self.anim_job:
-            self.root.after_cancel(self.anim_job)
-            self.anim_job = None
+        self._cancel("anim_job")
 
     def show(self):
         self._stop_anim()
