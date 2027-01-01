@@ -231,5 +231,53 @@ class FullscreenTest(AppTestCase):
                 self.assertTrue(self.app.bar.winfo_manager())
 
 
+class WindowGeometryTest(AppTestCase):
+    def saved(self):
+        with open(self.settings_file, encoding="utf-8") as f:
+            return json.load(f)["window"]
+
+    def show_window(self, geometry):
+        self.root.deiconify()
+        self.root.geometry(geometry)
+        self.root.update()
+
+    def close(self):
+        with mock.patch.object(self.root, "destroy"):
+            self.app.close()
+
+    def test_close_saves_geometry(self):
+        self.show_window("700x500+40+60")
+        expected = self.root.geometry()
+        self.close()
+        self.assertEqual(self.saved(), expected)
+
+    def test_non_normal_state_keeps_last_normal_geometry(self):
+        self.show_window("700x500+40+60")
+        self.app._remember_geometry()
+        expected = self.app._window
+        for state in ("zoomed", "iconic"):
+            with self.subTest(state=state), mock.patch.object(self.root, "state", lambda: state):
+                self.root.geometry("800x600+0+0")
+                self.root.update_idletasks()
+                self.close()
+                self.assertEqual(self.saved(), expected)
+
+    def test_fullscreen_keeps_previous_geometry(self):
+        self.show_window("700x500+40+60")
+        self.app._remember_geometry()
+        expected = self.app._window
+        self.app.fullscreen = True
+        self.root.geometry("800x600+0+0")
+        self.close()
+        self.assertEqual(self.saved(), expected)
+
+    def test_restore_geometry(self):
+        self.assertEqual(ss.restore_geometry(self.root, "700x500+40+60"), "700x500+40+60")
+        for bad in (None, 5, "", "700x500", "axb+1+1", "0x0+0+0",
+                    "700x500+99999+0", "700x500+0+-5000", "999999x500+0+0"):
+            with self.subTest(bad=bad):
+                self.assertEqual(ss.restore_geometry(self.root, bad), ss.DEFAULT_GEOMETRY)
+
+
 if __name__ == "__main__":
     unittest.main()

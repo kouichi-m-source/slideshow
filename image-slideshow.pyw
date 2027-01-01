@@ -30,6 +30,7 @@ DEFAULT_INTERVAL = "3"             # 自動送りの間隔(秒)の初期値
 INTERVAL_MIN, INTERVAL_MAX = 0.2, 600
 MENU_FONT = ("Yu Gothic UI", 13)   # メニューの行の高さ(行間)はフォントサイズで決まる
 BG = "#202020"
+DEFAULT_GEOMETRY = "900x650"       # 初回の大きさ
 INVALID = re.compile(r'[\\/:*?"<>|]')
 
 
@@ -75,6 +76,35 @@ def monitor_rect(widget):
         return None
 
 
+def visible_on_screen(widget, x, y, w):
+    """この位置に置いたとき、タイトルバーがどこかのモニターに掛かるか"""
+    left, top, right, bottom = x + 50, y, x + w - 50, y + 30
+    if sys.platform.startswith("win"):
+        try:
+            import ctypes
+            from ctypes import wintypes
+            user32 = ctypes.windll.user32
+            user32.MonitorFromRect.restype = wintypes.HANDLE
+            user32.MonitorFromRect.argtypes = [ctypes.POINTER(wintypes.RECT), wintypes.DWORD]
+            rect = wintypes.RECT(left, top, right, bottom)
+            return bool(user32.MonitorFromRect(ctypes.byref(rect), 0))   # どこにもなければ0
+        except Exception:
+            pass
+    return (right > 0 and left < widget.winfo_screenwidth()
+            and bottom > 0 and top < widget.winfo_screenheight())
+
+
+def restore_geometry(widget, saved):
+    """保存した "幅x高さ+X+Y" が使えればそのまま返し、使えなければ既定の大きさを返す"""
+    m = re.fullmatch(r"([0-9]{1,5})x([0-9]{1,5})\+(-?[0-9]{1,5})\+(-?[0-9]{1,5})", str(saved))
+    if not m:
+        return DEFAULT_GEOMETRY
+    w, h, x, y = map(int, m.groups())
+    if not (100 <= w <= 20000 and 100 <= h <= 20000 and visible_on_screen(widget, x, y, w)):
+        return DEFAULT_GEOMETRY
+    return m.group(0)
+
+
 def resource_path(name):
     """通常実行・PyInstaller実行のどちらでも同梱ファイルを探す"""
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
@@ -93,7 +123,8 @@ class App:
             root.iconbitmap(resource_path("icon.ico"))
         except Exception:
             pass
-        root.geometry("900x650")
+        self.settings = load_settings()
+        root.geometry(restore_geometry(root, self.settings.get("window")))
         root.minsize(480, 320)
 
         self.files = []          # 全ファイル(サブフォルダ横断)
@@ -116,10 +147,13 @@ class App:
         self._prev_geom = ""     # 全画面にする前の位置と大きさ
         self._prev_state = "normal"
 
-        self.settings = load_settings()
+        self._geom_job = None
+        self._window = self.settings.get("window")   # 次回の起動で使う大きさと位置
         self._build_ui()
         self._bind_keys()
         self.apply_topmost(save=False)
+        root.bind("<Configure>", self._on_window_configure, add="+")
+        root.protocol("WM_DELETE_WINDOW", self.close)
         root.after(200, self.add_folder)
 
     # ---------------- UI ----------------
@@ -333,6 +367,8 @@ class App:
     def save_settings(self):
         d = {"interval": self.interval.get(), "sort": self.sort_var.get(),
              "topmost": self.top_var.get()}
+        if self._window:
+            d["window"] = self._window
         try:
             path = settings_path()
             os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -359,6 +395,26 @@ class App:
             pass
         if save:
             self.save_settings()
+
+    # ---------------- ウィンドウの大きさと位置 ----------------
+    def _on_window_configure(self, e):
+        # 中の部品の変化も届くので、ウィンドウ本体だけを見る
+        if e.widget is self.root:
+            self._cancel("_geom_job")
+            # 最大化の途中の大きさを拾わないよう、落ち着いてから控える
+            self._geom_job = self.root.after(200, self._remember_geometry)
+
+    def _remember_geometry(self):
+        """通常の表示のときだけ控える(最大化・最小化・全画面の大きさは残さない)"""
+        self._geom_job = None
+        if not self.fullscreen and self.root.state() == "normal":
+            self._window = self.root.geometry()
+
+    def close(self):
+        self._cancel("_geom_job")
+        self._remember_geometry()
+        self.save_settings()
+        self.root.destroy()
 
     # ---------------- 画像クリック ----------------
     def _on_click(self, _e):
